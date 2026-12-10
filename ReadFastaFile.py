@@ -1,12 +1,5 @@
 # -*- coding: utf-8 -*-
 """
-Created on Tue Nov 30 10:11:02 2021
-
-@author: Philipp
-"""
-
-# -*- coding: utf-8 -*-
-"""
 Created on Thu Aug 12 21:32:12 2021
 
 @author: Phili
@@ -16,49 +9,38 @@ from ProteomicTools import ProteomicTools
 from Bio import SeqIO
 
 
-
 class ReadFastaFile:
     def __init__(self):
         self.ProteomicTools = ProteomicTools()
-    
-    
+
+    @staticmethod
+    def _accession_from_id(record_id: str) -> str:
+        """UniProt ids look like 'sp|P12345|NAME_HUMAN'; other databases
+        often use the plain accession as id."""
+        parts = record_id.split("|")
+        return parts[1] if len(parts) >= 2 else parts[0]
+
     def read_fasta_file(self, fasta_file: str) -> dict:
-        """ """
-        fasta_sequences = SeqIO.parse(open(fasta_file), 'fasta')
+        """Return {accession: sequence}."""
         fasta_dict = {}
-        for fasta in fasta_sequences:
-            name, sequence = fasta.id, str(fasta.seq)
-            accession = name.split("|")[1]
-            fasta_dict[accession] = sequence
+        with open(fasta_file) as handle:
+            for fasta in SeqIO.parse(handle, "fasta"):
+                fasta_dict[self._accession_from_id(fasta.id)] = str(fasta.seq)
         return fasta_dict
 
-    def find_sequence(self, fasta_dict: dict, seq: str) -> str:
-        acc_list = []
-        for acc in fasta_dict:
-            if seq in fasta_dict[acc]:
-                acc_list.append(acc)
-        return acc_list 
-                
-    
-    def find_protein(self, fasta_dict: dict, accession: str) -> str:
-        return fasta_dict[accession]
-    
+    def find_accession(self, fasta_dict: dict, protein: str):
+        """Key of `protein` in fasta_dict or None. Accepts accessions,
+        full ids ('sp|P12345|NAME' or 'xx|P12345') and protein groups
+        ('P1; P2', the first accession represents the group)."""
+        first = str(protein).split(";")[0].strip()
+        for key in (protein, first, self._accession_from_id(first)):
+            if key in fasta_dict:
+                return key
+        return None
+
     def analyze_protein(self, fasta_dict: dict, accession: str):
         sequence = fasta_dict[accession]
         mass = self.ProteomicTools.calculate_mass(sequence)
         pI = self.ProteomicTools.calculate_pI(sequence)
         gravy = self.ProteomicTools.calculate_gravy(sequence)
         return sequence, mass, pI, gravy
-        
-    
-    def analyze_all_proteins(self, fasta_dict: dict) -> dict:
-        protein_properties = {} #Accession: sequence, mass, pI, GRAVY
-        for accession in fasta_dict:
-            sequence, mass, pI, gravy = self.analyze_protein(fasta_dict, accession)
-            protein_properties[accession] = sequence, mass, pI, gravy
-        return protein_properties
-            
-
-
-
-

@@ -5,17 +5,18 @@ Created on Fri Dec  9 08:36:43 2022
 @author: Phili
 """
 
-import matplotlib.pyplot as plt
-
 
 class Settings:
     ## General
-    version = "1.0.2"
-    date = "December, 2022"
-    
+    app_name = "Fraction Analyzer"
+    version = "1.1.0"
+    date = "December, 2026"
+    author = "Philipp T. Kaulich"
+    contact = "p.kaulich@iem.uni-kiel.de"
+
     ## Default Paths
     save_path = "/Results"
-    
+
     ### Text
     gravy = "GRAVY score"
     pi = "pI"
@@ -33,39 +34,21 @@ class Settings:
     number_identifications = "Fractions number of Identifications"
     fractions_protein_feature_distribution = "Fractions Protein Feature Distribution"
     analyze_orthogonality = "Analyze Orthogonality"
-    compare_all_datasets = "Compare all Datasets"
 
-    
-    selection_analysis = [fractions_feature_distribution, all_feature_distribution, 
-                          fractions_elution_peptide, fractions_identifications, 
-                          fractions_peptide_overlap, fractions_protein_overlap, 
-                          fractions_elution_peptides_top10, peptides_in_number_fractions]
-    
     ###
-    fata_file_open_dialog = 'Select Fasta File'
-    fasta_file_filter = 'Fasta file (*.fasta);; All Files (*)'
-    fasta_file_initial_filter = 'Fasta file (*.fasta)'
-    psm_file_open_dialog = 'Select PSM File'
-    psm_file_filter = 'txt file (*.txt);; All Files (*)'
-    psm_file_initial_filter = 'txt file (*.txt)'
-    
+    fasta_file_open_dialog = 'Select Fasta File'
+    fasta_file_filter = 'Fasta file (*.fasta *.fa *.faa *.fas);; All Files (*)'
+    psm_file_open_dialog = 'Select result file(s) of the search'
+    psm_file_filter = 'Search results (*.txt *.tsv *.csv);; All Files (*)'
+
     export_file_open_dialog = 'Save results as'
     export_file_filter = 'csv file (*.csv);; All Files (*)'
-    export_file_initial_filter = 'csv file (*.csv)'
 
 
     ###
     pvalue_thresholds = [[1e-4, "***"], [1e-3, "**"], [1e-2, "*"], [1, "ns"]]
-     
-    ### Default Settings 
+
+    ### Default Settings
     heatmap_colormap = "Greys"
-    heatmap_colormap_options = plt.colormaps()
-    
-    
-    # 
-    
-            # possible_features = ["MH+ [Da]", "Charge", "RT [min]", 
-            #                      "XCorr", "m/z [Da]", "DeltaM [ppm]", 
-            #                      "Isolation Interference [%]",
-            #                      "Ion Inject Time [ms]", "# Missed Cleavages",
-            #                      "GRAVY score", "pI"]
+    color_dataset_1 = "#1f3b57"   # dark blue
+    color_dataset_2 = "#e07a1f"   # orange

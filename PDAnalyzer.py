@@ -3,456 +3,286 @@
 Created on Wed Oct  7 16:41:12 2020
 
 @author: Philipp
+
+Analyses of one dataset (the name is historical: every input format of
+InputFormats is supported).
 """
 
 
-# to-do:
-# - implement Replicate analysis as one condition (maybe new class?)
-
+from collections import Counter
 
 import pandas as pd
-from collections import Counter
-import seaborn as sns
-import matplotlib.pyplot as plt
-import statistics
-import itertools
 
+import InputFormats
 from MyTools import MyTools
 from ReadPSMs import ReadPSMs
 from createGraphs import createGraphs
 from ReadFastaFile import ReadFastaFile
 from ProteomicTools import ProteomicTools
-from Exporter import Exporter
-
-
-f1 = "C:\\Users\\Philipp\\OneDrive\\Documents\\Python\\PDAnalyzer\\Dataset\\20201003_XL-Mmazei_DSSO_Chymo_SEC_Superdex_HCDstepped_1h_10-23_all_PSMs.txt"
-f2 = "D:\\OneDrive\\Documents\\Python\\PDAnalyzer\\Dataset\\20201003_XL-Mmazei_DSSO_Chymo_SEC_Superdex_HCDstepped_1h_10-23_all_PSMs.txt"
-
-
-f3 = "Dataset\\20211119_CaCo2_PLRP_HighPH_BU_Fr_01-34_FullTryptic_ALL_PSMs.txt"
-
-
-f4 = "D:\\OneDrive\\Documents\\Python\\PDAnalyzer\\Dataset\\20201003_XL-Mmazei_DSBU_SEC_Superdex_HCDstepped_1h_7-25_multiConsensus_PSMs.txt"
-f5 = "C:\\Users\\Philipp\\OneDrive\\Documents\\Python\\PDAnalyzer\\Dataset\\20201003_XL-Mmazei_DSBU_SEC_Superdex_HCDstepped_1h_7-25_multiConsensus_PSMs.txt"
-f6 = "Dataset\\20201003_XL-Mmazei_DSSO_Chymo_SEC_Superdex_HCDstepped_1h_10-23_all_PSMs.txt"
-f7 = "T:\\PTK\\Projects\\2DLC\\lowPH_lowPH\\BU\\20211119_CaCo2_PLRP_BU_Fr_01-34_FullTryptic_ALL_PSMs.txt"
-f8 = "C:\\Users\\Philipp\\OneDrive\\Documents\\Python\\PDAnalyzer\\Dataset\\20211119_CaCo2_PLRP_HighPH_BU_Fr_01-34_FullTryptic_ALL_PSMs.txt"
-f9 = "C:\\Users\\Philipp\\OneDrive\\Documents\\Python\\PDAnalyzer\\Dataset\\20211202_CaCo2_PLRP_HighPH_BU_Fr_01-35_PSMs.txt"
-
-sp = "C:\\Users\\Phili\\Desktop\\temp"
-sp2 = "D:\\TEMP\\"
-sp3 = "Results"
-
-fasta_file_name = "Dataset\\20210709_Uniprot_Human_reviewed.fasta"
+from Settings import Settings
 
 
 class PDAnalyzer:
-    def __init__(self, file_name = f3, fasta_file = fasta_file_name, 
-                 save_path = sp3, dataset_name = ""):
+    def __init__(self, file_name, fasta_file, save_path = "Results",
+                 dataset_name = "", input_format = InputFormats.AUTO,
+                 column_mapping = None, export = True):
+        """export: save tables and figures of the analyses to save_path."""
         self.MyTools = MyTools()
-        self.ReadPSMs = ReadPSMs(file_name, dataset_name)
+        self.ReadPSMs = ReadPSMs(file_name, dataset_name, input_format,
+                                 column_mapping)
         self.createGraphs = createGraphs(save_path)
+        self.createGraphs.export_enabled = export
         self.ReadFastaFile = ReadFastaFile()
         self.fasta_file_name = fasta_file
         self.ProteomicTools = ProteomicTools()
+        self._fasta_dict = None
+        self._property_cache = {}  # sequence -> (pI, GRAVY)
 
 
+    # ------------------------------------------------------------------
+    # Helpers
+    # ------------------------------------------------------------------
+    @property
+    def fasta_dict(self):
+        """The fasta file is read only once (lazy)."""
+        if self._fasta_dict is None:
+            self._fasta_dict = self.ReadFastaFile.read_fasta_file(
+                self.fasta_file_name)
+        return self._fasta_dict
 
-    def analyze_orthogonality(self, psms_df):
-        print ("Fraction Nr. must be numeric!")
-        rt_list = list(psms_df[self.ReadPSMs.retention_time])
-        fraction_list = list(psms_df[self.ReadPSMs.name])
-        fraction_list = [int(i) for i in fraction_list]
-        print(fraction_list[0:10])
-        print(rt_list[0:10])
-        number_of_fractions = len(self.ReadPSMs.give_file_name_list(psms_df))
-        print("number_of_fractions", number_of_fractions)
-        self.createGraphs.plot_orthogonality(fraction_list, rt_list, 
-                                             number_of_fractions)
-        
-        
+    def _file_names(self, psms_df):
+        return self.ReadPSMs.give_file_name_list(psms_df)
+
+    def _extract_feature_from_filenames(self, psms_df, feature):
+        """Unique values of `feature` for every file name (natural order)."""
+        file_name_list = self._file_names(psms_df)
+        grouped = psms_df.groupby(self.ReadPSMs.name)[feature]
+        feature_list_all = [list(set(grouped.get_group(file_name)))
+                            for file_name in file_name_list]
+        return file_name_list, feature_list_all
+
+    def _fraction_positions(self, psms_df):
+        """{fraction name: 1-based position in natural order}"""
+        return {name: index + 1 for index, name in
+                enumerate(self._file_names(psms_df))}
+
+    def _has_properties(self, psms_df):
+        return {Settings.gravy, Settings.pi}.issubset(psms_df.columns)
+
+
+    # ------------------------------------------------------------------
+    # Analyses
+    # ------------------------------------------------------------------
+    def analyze_orthogonality(self, psms_df, show_plot = True):
+        """1st dimension = fraction number, 2nd dimension = retention time.
+        The fraction names must be numeric (see data assignment)."""
+        fraction_names = psms_df[self.ReadPSMs.name]
+        if not all(self.MyTools.string_is_number(n) for n in set(fraction_names)):
+            raise ValueError("For the orthogonality analysis the fraction "
+                             "names must be numeric. Please assign fraction "
+                             "numbers in the data assignment table.")
+        fraction_list = self.MyTools.to_float_list(fraction_names)
+        rt_list = self.MyTools.to_float_list(
+            psms_df[self.ReadPSMs.retention_time])
+        number_of_fractions = len(self._file_names(psms_df))
+        return self.createGraphs.plot_orthogonality(
+            fraction_list, rt_list, number_of_fractions, show_plot)
+
 
     def _analyze_protein_properties(self, accession_list):
-        fasta_dict = self.ReadFastaFile.read_fasta_file(self.fasta_file_name)
         protein_prop = {}
-        print(fasta_dict)
+        missing = []
         for accession in accession_list:
-            if accession not in fasta_dict: print(accession); continue
-            sequence, mass, pI, gravy = \
-                self.ReadFastaFile.analyze_protein(fasta_dict, accession)
+            key = self.ReadFastaFile.find_accession(self.fasta_dict, accession)
+            if key is None:
+                missing.append(accession)
+                continue
+            _, mass, pI, gravy = \
+                self.ReadFastaFile.analyze_protein(self.fasta_dict, key)
             protein_prop[accession] = [mass, pI, gravy]
+        if missing:
+            print("{} protein accession(s) not found in fasta file, e.g. {}"
+                  .format(len(missing), missing[:5]))
         return protein_prop
-
 
 
     def analyze_fractions_by_protein_feature(self, psms_df, show_plot = True):
         feature = self.ReadPSMs.master_protein
-        file_name_list, protein_list_all = self._extract_feature_from_filenames( \
+        file_name_list, protein_list_all = self._extract_feature_from_filenames(
                                                             psms_df, feature)
-        accession_list = list(set([j for i in protein_list_all for j in i]))
+        accession_list = {j for i in protein_list_all for j in i}
         protein_prop = self._analyze_protein_properties(accession_list)
-        properties = {"pi":[], "gravy":[], "mass":[]}
-        for file_name, protein_list in zip(file_name_list, protein_list_all):
-            properties["pi"].append([protein_prop[accession][1] for \
-                                    accession in protein_list \
-                                    if accession in protein_prop])
-            properties["gravy"].append([protein_prop[accession][2] for \
-                                    accession in protein_list \
-                                    if accession in protein_prop])
-            properties["mass"].append([protein_prop[accession][0] for \
-                                    accession in protein_list \
-                                    if accession in protein_prop])
-        for feature in properties:
-            feature_list = properties[feature]
-            if show_plot:
-                self.createGraphs.plot_feature_distribution(file_name_list, 
-                                                        feature_list, feature)
+        properties = {"mass": [], "pi": [], "gravy": []}
+        for protein_list in protein_list_all:
+            found = [protein_prop[acc] for acc in protein_list
+                     if acc in protein_prop]
+            properties["mass"].append([p[0] for p in found])
+            properties["pi"].append([p[1] for p in found])
+            properties["gravy"].append([p[2] for p in found])
+        if show_plot:
+            for feature, feature_list in properties.items():
+                self.createGraphs.plot_feature_distribution(
+                    file_name_list, feature_list, feature)
+        return properties
 
-            
-    
-    def _enhanced_annotation(self, sequence):
-        return "." in sequence
-    
-    
-    def calculate_properties(self, psms_df): 
-        sequence_list = list(psms_df[self.ReadPSMs.sequence])
-        pi_list = []
-        gravy_list = []
-        for sequence in sequence_list:
-            sequence = sequence.upper()
-            if self._enhanced_annotation(sequence): 
-                sequence = sequence.split(".")[1]
-            pi_list.append(self.ProteomicTools.calculate_pI(sequence))
-            gravy_list.append(self.ProteomicTools.calculate_gravy(sequence))
-        df = psms_df.copy()
-        df["pI"] = pi_list
-        df["GRAVY score"] = gravy_list
-        return df
-                
-    
 
-  
-    def _extract_feature_from_filenames(self, psms_df, feature):
-        """ """
-        file_name_list = self.ReadPSMs.give_file_name_list(psms_df)
-        feature_list_all = [list(set(psms_df[psms_df[self.ReadPSMs.name] == \
-                        file_name][feature])) for file_name in file_name_list]
-        return file_name_list, feature_list_all
-  
-  
+    def calculate_properties(self, psms_df):
+        """Return psms_df with the columns 'pI' and 'GRAVY score' (computed
+        once per distinct sequence, cached for later calls)."""
+        sequences = psms_df[self.ReadPSMs.sequence]
+        for sequence in sequences.unique():
+            if sequence not in self._property_cache:
+                plain = InputFormats.plain_sequence(sequence)
+                self._property_cache[sequence] = (
+                    self.ProteomicTools.calculate_pI(plain),
+                    self.ProteomicTools.calculate_gravy(plain))
+        return psms_df.assign(**{
+            Settings.pi: sequences.map(lambda s: self._property_cache[s][0]),
+            Settings.gravy: sequences.map(lambda s: self._property_cache[s][1])})
+
+
+    def _with_feature(self, psms_df, feature):
+        if feature in (Settings.gravy, Settings.pi) and \
+                not self._has_properties(psms_df):
+            return self.calculate_properties(psms_df)
+        return psms_df
+
+
     def analyze_overlap_coefficient(self, psms_df, feature, show_plot = True):
-        """ t = peptide or protein """
-        file_name_list, feature_list_all = self._extract_feature_from_filenames( \
+        """ feature = peptide or protein column """
+        file_name_list, feature_list_all = self._extract_feature_from_filenames(
                                                             psms_df, feature)
-        overlap_coefficient_df = pd.DataFrame(0.00, 
-                            columns=file_name_list, index=file_name_list)
-        for file_name_1, feature_list_1 in zip(file_name_list, feature_list_all):
-            for file_name_2, feature_list_2 in zip(file_name_list, feature_list_all):
-                overlap_coefficient = \
-                    self.MyTools.calculate_overlap_coefficient(feature_list_1, 
-                                                               feature_list_2)
-                overlap_coefficient_df[file_name_1][file_name_2] = overlap_coefficient
+        n = len(file_name_list)
+        values = [[0.0] * n for _ in range(n)]
+        for i, feature_list_1 in enumerate(feature_list_all):
+            for j in range(i, n):
+                overlap = self.MyTools.calculate_overlap_coefficient(
+                    feature_list_1, feature_list_all[j])
+                values[i][j] = values[j][i] = overlap
+        overlap_coefficient_df = pd.DataFrame(values, columns=file_name_list,
+                                              index=file_name_list)
         if show_plot:
             self.createGraphs.plot_overlap_heatmap(overlap_coefficient_df)
         return overlap_coefficient_df
-                
+
 
     def analyze_unique_peptide_fraction(self, psms_df, feature, show_plot = True):
-        """ """
-        _, feature_list_all = self._extract_feature_from_filenames( \
+        """Number of peptides identified in exactly n fractions."""
+        _, feature_list_all = self._extract_feature_from_filenames(
                                                             psms_df, feature)
-        all_features = [j for i in feature_list_all for j in i] 
-        frequency_features = Counter(all_features)
-        frequency_number_of_peptides_in_fractions =  \
-            Counter(list(frequency_features.values()))
+        frequency_features = Counter(j for i in feature_list_all for j in i)
+        frequency_number_of_peptides_in_fractions = \
+            Counter(frequency_features.values())
         if show_plot:
-            self.createGraphs.plot_number_peptides_in_fractions(frequency_number_of_peptides_in_fractions)
+            self.createGraphs.plot_number_peptides_in_fractions(
+                frequency_number_of_peptides_in_fractions)
         return frequency_number_of_peptides_in_fractions
 
 
-
-    def analyze_distribution_all_identifications(self, psms_df, feature, show_plot = True):
-        if feature in ["GRAVY score", "pI"] and "gravy" not in psms_df.index: 
-            psms_df = self.calculate_properties(psms_df)
-        feature_list = [float(str(i).replace(",", ".")) for i in list(psms_df[feature])]
+    def analyze_distribution_all_identifications(self, psms_df, feature,
+                                                 show_plot = True):
+        psms_df = self._with_feature(psms_df, feature)
+        feature_list = self.MyTools.to_float_list(psms_df[feature])
         if show_plot:
             self.createGraphs.plot_distributions_histogram(feature_list, feature)
         return feature_list
-        
-        
 
-    def analyze_fractions_by_feature(self, psms_df, feature = "MH+ [Da]", 
+
+    def analyze_fractions_by_feature(self, psms_df, feature = InputFormats.MASS,
                                      show_plot = True, show_data_points= True):
-        """ Analysis mass average etc. """
-        #if feature not in self.ReadPSMs.all_features: 
-         #   return None 
-        files_name_list = self.ReadPSMs.give_file_name_list(psms_df)
-        feature_list_all = []
-        if feature in ["GRAVY score", "pI"]: 
-            psms_df = self.calculate_properties(psms_df)
-        for file_name in files_name_list:
-            print (file_name)
-            feature_list = self.MyTools.extract_dataframe(psms_df, 
-                        self.ReadPSMs.name, file_name)[feature]
-            feature_list = [float(str(i).replace(",",".")) for i in feature_list]
-            feature_list_all.append(list(feature_list))
-        av, med, sem, sd = self.MyTools.calculate_average_and_sd_from_multiple_lists(feature_list_all)
+        """ Distribution of a feature for every fraction """
+        psms_df = self._with_feature(psms_df, feature)
+        files_name_list = self._file_names(psms_df)
+        grouped = psms_df.groupby(self.ReadPSMs.name)[feature]
+        feature_list_all = [self.MyTools.to_float_list(grouped.get_group(f))
+                            for f in files_name_list]
         if show_plot:
-            self.createGraphs.plot_feature_distribution(files_name_list, feature_list_all, feature, show_data_points)
+            self.createGraphs.plot_feature_distribution(
+                files_name_list, feature_list_all, feature, show_data_points)
         return feature_list_all
 
-    
+
     def analyze_fractions_by_identifications(self, psms_df, show_plot = True):
         """ analysis #peptides, #psms, #proteins """
-        files_name_list = self.ReadPSMs.give_file_name_list(psms_df)
-        # {file_name: [seq1, seq2, seq3, ..]}
+        files_name_list = self._file_names(psms_df)
         numbers_file_name_dict = {}
-        cumulative_unique_sequences = []
-        cumulative_unique_proteins = []
+        cumulative_unique_sequences = set()
+        cumulative_unique_proteins = set()
+        grouped = psms_df.groupby(self.ReadPSMs.name)
         for file_name in files_name_list:
-            extracted_df = self.MyTools.extract_dataframe(psms_df,
-                self.ReadPSMs.name, file_name)
-            sequence_list = extracted_df[self.ReadPSMs.sequence]
-            unique_sequence_list = list(set(sequence_list))
-            unique_protein_list = list(set(extracted_df[self.ReadPSMs.master_protein]))
-            cumulative_unique_sequences = list(set(cumulative_unique_sequences 
-                                                   + unique_sequence_list))
-            cumulative_unique_proteins = list(set(cumulative_unique_proteins 
-                                                  + unique_protein_list))
-            numbers_file_name_dict[file_name] = [len(sequence_list), 
-                                                 len(unique_sequence_list),
-                                                 len(unique_protein_list),
+            extracted_df = grouped.get_group(file_name)
+            unique_sequences = set(extracted_df[self.ReadPSMs.sequence])
+            unique_proteins = set(extracted_df[self.ReadPSMs.master_protein])
+            cumulative_unique_sequences |= unique_sequences
+            cumulative_unique_proteins |= unique_proteins
+            numbers_file_name_dict[file_name] = [len(extracted_df),
+                                                 len(unique_sequences),
+                                                 len(unique_proteins),
                                                  len(cumulative_unique_sequences),
                                                  len(cumulative_unique_proteins)]
-        df_result = pd.DataFrame.from_dict(numbers_file_name_dict, 
+        df_result = pd.DataFrame.from_dict(numbers_file_name_dict,
                     orient='index', columns= ["#PSMs", "#Peptides","#Proteins",
                     "#CumulativePeptides","#CumulativeProteins"])
-        df_result.index = files_name_list
         if show_plot:
             self.createGraphs.plot_feature_identifications(df_result)
         return df_result
 
 
+    def peptide_counts(self, psms_df, peptides):
+        """{peptide: {fraction: number of PSMs}} for several peptides in one
+        pass (all fractions in natural order, 0 if not identified)."""
+        file_names = self._file_names(psms_df)
+        df = psms_df[psms_df[self.ReadPSMs.sequence].isin(peptides)]
+        found = df.groupby([self.ReadPSMs.sequence, self.ReadPSMs.name]).size()
+        return {peptide: {name: int(found.get((peptide, name), 0))
+                          for name in file_names}
+                for peptide in peptides}
+
+
     def analyze_peptides(self, psms_df, peptide, show_plot = True):
-        df = psms_df[psms_df[self.ReadPSMs.sequence] == peptide]
-        count = Counter(list(df[self.ReadPSMs.name]))
-        all_names = sorted(list(set(list(psms_df[self.ReadPSMs.name]))))
-        for name in all_names:
-            if name not in count: count[name] = 0 
-        count = dict(sorted(count.items()))
+        """Number of PSMs of `peptide` per fraction (all fractions, natural
+        order, 0 if not identified)."""
+        count = self.peptide_counts(psms_df, [peptide])[peptide]
         if show_plot:
             self.createGraphs.plot_elution_distribution(count, peptide)
         return count
 
 
-    def analyze_topn_peptide_distribution(self, psms_df, topn=5, show_plot = True):
-        #häufigsten Peptide (count PSMs)
-        most_abundant_peptides, _ = self.MyTools.extract_most_abundant_in_dataframe(
+    def most_abundant_peptides(self, psms_df, topn):
+        peptides, _ = self.MyTools.extract_most_abundant_in_dataframe(
             psms_df, self.ReadPSMs.sequence, topn)
-        all_peptides = []
-        all_counts = []
-        for peptide in most_abundant_peptides:
-            count = self.analyze_peptides(psms_df, peptide, show_plot)
-            all_peptides.append(peptide)
-            all_counts.append(count)
-        return all_peptides, all_counts
+        return peptides
 
 
-        
+    def analyze_topn_peptide_distribution(self, psms_df, topn=5, show_plot = True):
+        """ Elution profile of the peptides with most PSMs """
+        peptides = self.most_abundant_peptides(psms_df, topn)
+        counts = self.peptide_counts(psms_df, peptides)
+        if show_plot:
+            for peptide in peptides:
+                self.createGraphs.plot_elution_distribution(counts[peptide],
+                                                            peptide)
+        return peptides, [counts[p] for p in peptides]
+
+
+    def mean_elution_fractions(self, psms_df):
+        """{peptide: PSM weighted mean fraction position (1-based)} for all
+        peptides; positions follow the natural order of the file names."""
+        positions = psms_df[self.ReadPSMs.name].map(
+            self._fraction_positions(psms_df))
+        return positions.groupby(psms_df[self.ReadPSMs.sequence]).mean().to_dict()
 
 
     def calculate_mean_elution_fraction(self, psms_df, peptide):
-        count = self.analyze_peptides(psms_df, peptide, False)
-        h1 = []
-        for index, fraction in enumerate(count):
-            if count[fraction] != 0:
-                h1.extend([(index+1)]*count[fraction])
-        mean = statistics.mean(h1)
-        return mean
-        #mean = statistics.mean
+        df = psms_df[psms_df[self.ReadPSMs.sequence] == peptide]
+        if df.empty:
+            raise ValueError("Peptide {} not identified".format(peptide))
+        return float(df[self.ReadPSMs.name].map(
+            self._fraction_positions(psms_df)).mean())
+
 
     def give_all_proteins(self, psms_df):
-        proteins = list(set(psms_df[self.ReadPSMs.master_protein]))
-        return proteins
-    
-    def give_all_peptides(self, psms_df): 
-        peptides = list(set(psms_df[self.ReadPSMs.sequence]))
-        return peptides
-        
-    
-    
-    
-    
-    
-    
-    # def analyze_overlap_coefficient(self, psms_df, t="peptide"):
-    #     """ t = peptide or protein """
-    #     files_name_list, feature_list_dict, _ = \
-    #         self._extract_feature_to_filename(psms_df, t)
-    #     #return feature_list_dict
-    #     overlap_coefficient_df = pd.DataFrame(0.00, 
-    #                         columns=files_name_list, index=files_name_list)
-    #     for file_name1 in files_name_list:
-    #         for file_name2 in files_name_list:
-    #             list_file_1 = feature_list_dict[file_name1]
-    #             list_file_2 = feature_list_dict[file_name2]
-    #             overlap_coefficient = \
-    #                 self.MyTools.calculate_overlap_coefficient(list_file_1, 
-    #                                                             list_file_2)
-    #             overlap_coefficient_df[file_name1][file_name2] = overlap_coefficient
-    #     # self.createGraphs.createHeatmap(overlap_coefficient_df, "Overlap coefficient", 
-    #     #                                 "overlap_coefficient", "", "", "Greys")
-    #     self.createGraphs.plot_overlap_heatmap(overlap_coefficient_df)
-    #     print(overlap_coefficient_df)
-    #     return(overlap_coefficient_df)
+        return list(set(psms_df[self.ReadPSMs.master_protein]))
 
-        
-        
-    # def analyze_fractions_by_features_gravy_pi(self, psms_df, feature = "pi"):
-    #     """ """
-    #     files_name_list, feature_list_dict, feature_list_dict_all = \
-    #         self._extract_feature_to_filename(psms_df, t="peptide")
-    #     peptide_mass_list, peptide_pI_list, peptide_gravy_list = [], [], []
-    #     for file_name in files_name_list:
-    #         sequence_list = feature_list_dict[file_name]
-    #         mass_list, pI_list, gravy_list = [], [], []
-    #         for sequence in sequence_list:
-    #             sequence = sequence.upper()
-    #             if self._enhanced_annotation(sequence): sequence = sequence.split(".")[1]
-    #             mass_list.append(self.ProteomicTools.calculate_mass(sequence))
-    #             pI_list.append(self.ProteomicTools.calculate_pI(sequence))
-    #             gravy_list.append(self.ProteomicTools.calculate_gravy(sequence))
-    #         peptide_mass_list.append(mass_list)
-    #         peptide_pI_list.append(pI_list)
-    #         peptide_gravy_list.append(gravy_list)
-    #     if feature == "pI":
-    #         self.createGraphs.create_plots_from_multiple_list(files_name_list, 
-    #                 peptide_pI_list, "Peptide Isoelectric Point", "Fraction", "pI")
-    #         res_list = [item for sublist in peptide_pI_list for item in sublist]
-    #     elif feature == "GRAVY score":
-    #         res_list = self.createGraphs.create_plots_from_multiple_list(files_name_list, 
-    #                 peptide_gravy_list, "Peptide GRAVY", "Fraction", "GRAVY score")
-    #         res_list = [item for sublist in peptide_gravy_list for item in sublist]
-    #     return res_list 
-
-
-
-
-
-    # def analyze_unique_peptide_fraction(self):
-    #     """ x: #Fraction, y: #unique peptides """
-    #     all_peptides = self.ReadPSMs.give_all_peptides()
-    #     _, sequence_list_dict, _ = self._extract_feature_to_filename(self.ReadPSMs.psms_df)
-    #     print("Number of peptides:", len(all_peptides))
-    #     sequence_list_list = list(sequence_list_dict.values())
-    #     number_fractions_unique_peptides: dict = {}
-    #     for peptide in all_peptides:
-    #         peptide_in_number_of_fractions = self.MyTools.calculate_number_value_in_multiple_lists(sequence_list_list, peptide)
-    #        # print(peptide_in_number_of_fractions)
-    #         number_fractions_unique_peptides = \
-    #             self.MyTools.add_value_to_dict(number_fractions_unique_peptides, 
-    #                                            peptide_in_number_of_fractions, 1)
-    #     self.createGraphs.create_bar_plot_from_dict(number_fractions_unique_peptides, 
-    #                 "Number of peptides identified in # fractions", 
-    #                 "unique_peptides", "#Fractions", "#Peptides")
-    #     return number_fractions_unique_peptides
-    
-    
-    
-    # def _extract_feature_to_filename(self, psms_df, t="peptide"):
-    #     """ feature: peptide or protein """
-    #     feature = self.ReadPSMs.translate_feature(t)
-    #     files_name_list = self.ReadPSMs.give_file_name_list(psms_df)
-    #     # {file_name: [seq1, seq2, seq3, ..]}
-    #     feature_list_dict = {}
-    #     feature_list_dict_all = {}
-    #     for file_name in files_name_list:
-    #         feature_list = self.MyTools.extract_dataframe(psms_df,
-    #             self.ReadPSMs.name, file_name)[feature]
-    #         feature_list_dict_all[file_name] = feature_list
-    #         unique_feature_list = list(set(feature_list))
-    #         feature_list_dict[file_name] = unique_feature_list
-    #     #print(feature_list_dict)
-    #     return files_name_list, feature_list_dict, feature_list_dict_all
-
-        
-
-
-
-    # def analyze_fractions_by_proteins(self):
-    #     fasta_file_dict = self.ReadFastaFile.read_fasta_file(self.fasta_file_name)
-    #     fasta_file = self.ReadFastaFile.analyze_all_proteins(fasta_file_dict)
-    #     files_name_list, feature_list_dict, feature_list_dict_all = \
-    #         self._extract_feature_to_filename(self.ReadPSMs.psms_df, t="protein")
-    #     protein_mass_list, protein_pI_list, protein_gravy_list = [], [], []
-    #     for file_name in files_name_list:
-    #         accession_list = feature_list_dict[file_name]
-    #         mass_list, pI_list, gravy_list = [], [], []
-    #         for accession in accession_list:
-    #             if accession not in fasta_file:  
-    #                 print(accession, "nicht in Datanbank vorhanden")
-    #                 continue
-    #             sequence, mass, pI, gravy = fasta_file[accession]
-    #             mass_list.append(mass)
-    #             pI_list.append(pI)
-    #             gravy_list.append(gravy)
-    #         protein_mass_list.append(mass_list)
-    #         protein_pI_list.append(pI_list)
-    #         protein_gravy_list.append(gravy_list)
-    #     self.createGraphs.create_plots_from_multiple_list(files_name_list, 
-    #             protein_mass_list, "Protein Mass", "Fraction", "Mass / Da")
-    #     self.createGraphs.create_plots_from_multiple_list(files_name_list, 
-    #             protein_pI_list, "Protein Isoelectric Point", "Fraction", "pI")
-    #     self.createGraphs.create_plots_from_multiple_list(files_name_list, 
-    #             protein_gravy_list, "Protein GRAVY", "Fraction", "GRAVY score")
-    #     return protein_mass_list, protein_pI_list, protein_gravy_list
-
-
-    
-    # def temp(self):
-    #     #print(len(self.ReadPSMs.give_all_peptides()))
-    #     df = self.ReadPSMs.psms_df
-    #     feature = "MH+ [Da]"
-    #     df[feature] = [float(str(i).replace(",",".")) for i in list(df[feature])]
-    #     sns.boxplot(data = df, x ="name", y = feature)
-    
-    
-    
-    # def analyze_peptide_distribution(self, psms_df, topn=5):
-    #     #häufigsten Peptide (count PSMs)
-    #     most_abundant_peptides, _ = self.MyTools.extract_most_abundant_in_dataframe(
-    #         psms_df, self.ReadPSMs.sequence, topn)
-    #     peptide_distribution_df = pd.DataFrame(0, 
-    #                             columns=self.ReadPSMs.give_file_name_list(psms_df), 
-    #                             index=most_abundant_peptides)
-    #     for peptide in most_abundant_peptides:
-    #         spectrum_files_where_peptide_was_identified = \
-    #             self.MyTools.extract_dataframe(psms_df, 
-    #             self.ReadPSMs.sequence, peptide)[self.ReadPSMs.name]
-    #         count_spectrum_files = Counter(spectrum_files_where_peptide_was_identified)
-    #         # Create BarPlots
-    #         self.createGraphs.create_bar_plot_from_dict(dict(count_spectrum_files), 
-    #                 "Peptide Distribution", 
-    #                 "{}_peptide_distribution".format(peptide), 
-    #                 "#Fractions", "#PSMs")
-    #         peptide_distribution_df.loc[peptide] = count_spectrum_files
-    #         print(count_spectrum_files)
-    #     peptide_distribution_df = peptide_distribution_df.fillna(0)
-        
-    #     return peptide_distribution_df
-    
-    
-    
-        # for peptide in most_abundant_peptides:
-        #     spectrum_files_where_peptide_was_identified = \
-        #         self.MyTools.extract_dataframe(psms_df, 
-        #         self.ReadPSMs.sequence, peptide)[self.ReadPSMs.name]
-        #     count_spectrum_files = Counter(spectrum_files_where_peptide_was_identified)
-        #     # Create BarPlots
-        #     self.createGraphs.create_bar_plot_from_dict(dict(count_spectrum_files), 
-        #             "Peptide Distribution", 
-        #             "{}_peptide_distribution".format(peptide), 
-        #             "#Fractions", "#PSMs")
-        #     peptide_distribution_df.loc[peptide] = count_spectrum_files
-        #     print(count_spectrum_files)
-        # peptide_distribution_df = peptide_distribution_df.fillna(0)
+    def give_all_peptides(self, psms_df):
+        return list(set(psms_df[self.ReadPSMs.sequence]))
