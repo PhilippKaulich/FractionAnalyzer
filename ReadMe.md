@@ -2,7 +2,7 @@
 
 **Summary**: The tool analyzes proteomic data from fractionated samples (bottom-up and top-down) with respect to the properties of the fractions . 
 
-**Input**: Exported PSMs from analysis by ProteomeDiscoverer.
+**Input**: PSM / PrSM tables of Proteome Discoverer, FragPipe / MSFragger, MaxQuant, Sage, TopPIC (top-down) or any other table (columns assigned in the GUI).
 
 **Output**: Various visualizations for the analysis and characterization of the fractionation.  
 
@@ -14,7 +14,7 @@
 
 ## Introduction
 
-PD Fraction Analyzer is a tool for the easy analysis of fractionation datasets analyzed by Proteome Discoverer for both bottom-up and top-down proteomics datasets. As input only the exported Peptide Spectrum Matches (PSMs) or Proteoform-Spectrum-Matches (PrSMs) and a fasta file containing the respecetive proteins is needed. The Graphical User Interface of PD Fraction Analyzer allows multiple ways to analyze and compare different fractionated datasets in respect to the identified P(r)SMs, peptides and proteins. 
+PD Fraction Analyzer is a tool for the easy analysis of fractionation datasets analyzed by Proteome Discoverer, FragPipe/MSFragger, MaxQuant, Sage or TopPIC for both bottom-up and top-down proteomics datasets. As input only the exported Peptide Spectrum Matches (PSMs) or Proteoform-Spectrum-Matches (PrSMs) and a fasta file containing the respecetive proteins is needed. The Graphical User Interface of PD Fraction Analyzer allows multiple ways to analyze and compare different fractionated datasets in respect to the identified P(r)SMs, peptides and proteins. 
 
 The following analysis are possible:
 
@@ -38,18 +38,21 @@ The following analysis are possible:
 
 ### Packages
 
-- Bio==1.5.3
-- matplotlib==3.5.1
-- matplotlib_venn==0.11.7
-- numpy==1.21.5
-- pandas==1.4.2
-- PyQt5==5.15.7
-- pyteomics==4.5
-- scipy==1.7.3
-- seaborn==0.11.2
-- statannot==0.2.3
+See `requirements.txt`:
 
+- biopython
+- matplotlib
+- matplotlib-venn
+- numpy
+- pandas
+- PyQt5
+- pyteomics
+- scipy
+- seaborn (>= 0.13)
 
+````powershell
+$ pip install -r requirements.txt
+````
 
 
 
@@ -64,72 +67,92 @@ $ python GUI.py
 
  
 
+## Running the Tests
+
+````powershell
+$ pip install -r requirements-dev.txt
+$ python -m pytest
+````
+
+
+
 ## Input Data
 
-The requried input data are:
+The required input is a table of the identified P(r)SMs (one row per spectrum match) and, optionally, the fasta file used for the search (needed for protein properties such as pI and GRAVY). The format is detected automatically from the column names:
 
-- Fasta-file that was used for Proteome Discoverer search 
-- List of the identified P(r)SMs exported as txt-file from Proteoform Discoverer results
+| Format | File(s) | Notes |
+| ------ | ------- | ----- |
+| Proteome Discoverer | PSM / PrSM export (.txt) | bottom-up and top-down |
+| FragPipe | `psm.tsv` (one per fraction folder or one combined) | FDR filtered by FragPipe; decoys and contaminants removed; RT converted from seconds to minutes; Hyperscore, Expectation, Intensity … usable as properties |
+| MSFragger (standalone) | one `<raw file>.tsv` per fraction – select all files | only rank 1 hits; **not FDR filtered** |
+| MaxQuant | `msms.txt` or `evidence.txt` | reverse hits and contaminants removed |
+| Sage | `results.sage.tsv` | targets, rank 1, spectrum q ≤ 0.01 |
+| TopPIC (top-down) | `*_prsm_single.tsv` (one per fraction, e.g. `<run>/r_ms2_toppic_prsm_single.tsv`) | parameter block skipped; decoys removed and PrSMs filtered to spectrum-level q ≤ 0.01 (TARGET+DECOY searches); run = folder name if the file only names `r_ms2.msalign`; RT in seconds (TopFD) or minutes (FLASHDeconv) recognized; proteoforms with different modifications are counted separately |
+| Any other table | tab / comma / semicolon separated | columns recognized by name (e.g. *Run*, *Sequence*, *Protein*, *RT*); otherwise a dialog asks which column is the raw file, sequence, protein, RT and charge |
+
+Several files can be combined into one dataset (e.g. one file per fraction). With **Folder…** a folder is searched (with subfolders) for result files; a filter (e.g. `PLRP_highPH`) selects one fractionation series. In the *Fractions* tab, **Load…** also reads run tables with the columns *run*, *fraction*, *replicate*, *condition* (tab or comma separated). Internally all formats are converted to the same columns; every other numeric column of the file is available as a property in the analyses. The FragPipe, MSFragger, MaxQuant, Sage and TopPIC readers are based on the documented column layouts – please report files that are not read correctly.
 
 
 
 ## Graphical User Interface
-<img src="Various\GUI.jpg" style="zoom:90%" alt="GUI"/>
+<img src="Various/GUI.png" style="zoom:60%" alt="GUI"/>
 
+The window is divided into the workflow on the left and the results on the right. Every analysis opens a new result tab with the (zoomable) plots and a table with the underlying numbers. Long calculations run in the background; messages appear in the log below the results. PSM and fasta files can also be dropped onto the window.
 
+### 1 Data
 
-### Initialization
+| Name          | Description                                                  |
+| ------------- | ------------------------------------------------------------ |
+| Result file(s) | One or several P(r)SM tables (see [Input Data](#input-data)). |
+| Format        | *Auto-detect* (default) or a fixed format; *Generic table* opens the column assignment. |
+| Fasta file    | Fasta file used for the search (.fasta, .fa, .faa, .fas). Optional, only needed for the protein properties (mass, pI, GRAVY). Proteins are found by accession (`P12345`), full id (`sp\|P12345\|NAME`) or protein group (`P1; P2`, first accession). |
+| Name          | Name of the dataset used in figures and legends.             |
+| Results       | Folder for exported tables and figures.                      |
+| Add dataset   | Loads the dataset. Several datasets can be loaded and compared. |
 
-| Name            | Widget     | Description                                                  |
-| --------------- | ---------- | ------------------------------------------------------------ |
-| Load Fasta File | Button     | Opens the file dialog to select fasta file  (see [Input Data](##Input Data)) |
-| Load PSM File   | Button     | Opens the file dialog to select P(r)SMs results from Proteome Discoverer exportet as txt file (see [Input Data](##Input Data)) |
-| PSM File name   | Text field | Custom name that will be used for labeling the dataset in figures. |
-| Save path       | Button     | Opens File Dialog to select path where all results will be saved. |
-| Initialize      | Button     | All data is loaded and prepared for further analysis.        |
+### 2 Fractions
 
+| Name             | Description                                                  |
+| ---------------- | ------------------------------------------------------------ |
+| Table            | One row per raw file. *Fraction*: name of the fraction (raw files with the same name are combined), *Replicate* and *Condition*: optional, used as filters. |
+| Number fractions | Fraction names 1, 2, 3 … in the order of the raw files (needed for the orthogonality analysis). |
+| Reset            | Raw file names as fraction names, no replicates/conditions.  |
+| Load… / Save…    | Load or save the assignment as csv file.                     |
+| Apply assignment | Applies the table to the datasets.                           |
 
+### 3 Analysis
 
-### Data Assigment
+Select dataset, condition, replicate and the analysis type. A short description of every analysis is shown below the selection; if needed, a property (e.g. mass, XCorr, pI, GRAVY) or a peptide (searchable) is selected. *Save table and figures* writes the results (csv + png, 300 dpi) to the results folder.
 
-| Name                  | Widget      | Description                                                  |
-| --------------------- | ----------- | ------------------------------------------------------------ |
-| Table with file names | Text fields | Contains all raw files in which P(r)SMs have been identified. The fraction number must be specified manually. If several replicates were measured, the replicate can also be specified. |
-| Save Assignment       | Button      | Saves the changes made in the table.                         |
-| Delete Assignment     | Button      | Deletes all manually set assignments (fraction numbers and replicates) and resets them to the original settings. |
+### 4 Comparison
 
+Select two datasets and the comparison type. *Statistics* adds a two sided t-test (stars: p ≤ 0.01 \*, ≤ 0.001 \*\*, ≤ 0.0001 \*\*\*) and Cohen's d for every fraction.
 
+Datasets with different fractionations (e.g. 35 vs. 49 fractions) can be compared: all per-fraction comparisons use the fractions of both datasets (matched by fraction name, natural order); a fraction missing in one dataset counts as empty. Use *Number fractions* or a run table so that corresponding fractions get the same name.
 
-### Dataset Analysis
+### Result tabs
 
-| Name                | Widget         | Description                                                  |
-| ------------------- | -------------- | ------------------------------------------------------------ |
-| Selection           | Drop down menu | Selection of the dataset, fraction, and replicate that should be analyzed. If fraction and replicate are not specified, all fractions and replicates are considered. |
-| Analysis            | Drop down menu | Selection of the Analysis type that should be performed. If necessary, the upper drop down menu specifies the analysis. |
-| Checkbox: Plot      | Checkbox       | If checked, plots are generated and displayed.               |
-| Checkbox: Show Data | Checkbox       | If checked, the data points in the plots are displayed.      |
-| Checkbox: Export    | Checkbox       | If checked, the result files are saved in the path specified in "Initialization" |
-
-
-
-### Dataset Comparison
-
-| Name                 | Widget         | Description                                                  |
-| -------------------- | -------------- | ------------------------------------------------------------ |
-| Comparison           | Drop down menu | Selection of the datasets that should be performed.          |
-| Analysis             | Drop down menu | Selection of the Analysis type that should be performed. If necessary, the upper drop down menu specifies the analysis. |
-| Checkbox: Statistics | Checkbox       | If checked, statistics is performed for the dataset comparison and shown as asterisks in the plots. |
-| Checkbox: Show Data  | Checkbox       | If checked, the data points in the plots are displayed.      |
-| Checkbox: Export     | Checkbox       | If checked, the result files are saved in the path specified in "Initialization" |
-
-
-
+Every tab offers *Save figures…* (png, 300 dpi), *Export table…* (csv), and the matplotlib toolbar (zoom, pan, save as svg/pdf). Tables can be sorted by clicking on the column header.
 
 
 
 ## Datasets for Testing
 
-A demo dataset and demo fast file is provided in Dataset/.
+Demo files are provided in `Datasets/`. The synthetic files are not part of the repository; create them once (the second command needs the first):
+
+````powershell
+$ python Datasets/make_demo_dataset_2.py
+$ python Datasets/make_demo_other_formats.py
+````
+
+| File                     | Description                                                  |
+| ------------------------ | ------------------------------------------------------------ |
+| `DEMO_Dataset.txt`       | PSMs of a fractionated *M. mazei* sample (20 SEC fractions), exported from Proteome Discoverer. |
+| `DEMO_FragPipe/`, `DEMO_MSFragger/`, `DEMO_TopPIC/` | **Synthetic** examples of the FragPipe, MSFragger and TopPIC layouts, created by `make_demo_other_formats.py` from the two Proteome Discoverer files (format test only, not real measured data). |
+| `DEMO_Dataset_2.txt`     | **Synthetic** second dataset to try the comparison functions, created from `DEMO_Dataset.txt` by `make_demo_dataset_2.py` (subsample of the PSMs, some peptides removed or shifted by one fraction, RT and XCorr changed, additional tryptic peptides of the fasta file). Not real measured data. |
+| `DEMO_FastaFile.fasta`   | Fasta file for both datasets.                                |
+
+To try the comparison: add both PSM files as datasets, click *Number fractions* and *Apply assignment*, then use the *Comparison* tab.
 
 
 
@@ -176,6 +199,8 @@ Figure: Number of PSMs identified for the peptide RLEGSTIMDKDQVAIPLDRK identifie
 <img src="Various\Results_Fraction_Orthogonality.png" style="zoom:85%" alt="GUI"/>
 
 Figure: Orthogonality analysis between first dimension (offline fractionation) and second dimension (online LC-MS/MS). Berechnung der Orthogonalität nach Gilar et al. (2005). 
+
+Note: the orthogonality is O = (occupied bins − n) / (0.63 · n²) with n = number of fractions (Gilar et al. 2005); 0.63 is the coverage expected for randomly distributed peaks. With very many identifications almost every bin is occupied, so values above 100 % (up to about 159 %) are possible and do not indicate an error.
 
 
 
@@ -254,6 +279,8 @@ Jun, 2022: Comparison of two datasets possible.
 Dez, 2022: Graphical User Interface. 
 
 Mar, 2023: Minor bugfixes. 
+
+Dec, 2026: New graphical user interface (embedded plots, result tables, background processing), all analyses available in the GUI, bug fixes, compatibility with current pandas/seaborn, tests. Input from FragPipe/MSFragger, MaxQuant, Sage, TopPIC and generic tables, several files per dataset, folder search and run tables. Comparison of datasets with different fractionations. Code simplified.
 
 
 

@@ -4,3 +4,11 @@ __pycache__/*
 Various/Pictures.pptx
 temp/*
 *.bak
+.venv/
+.pytest_cache/
+__pycache__/
+# synthetic demo data, created by Datasets/make_demo_*.py
+Datasets/DEMO_Dataset_2.txt
+Datasets/DEMO_FragPipe/
+Datasets/DEMO_MSFragger/
+Datasets/DEMO_TopPIC/
